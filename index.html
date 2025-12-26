@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web Spy Game</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+    <style>
+        .card {
+            transition: transform 0.6s;
+            transform-style: preserve-3d;
+        }
+        .card.flipped {
+            transform: rotateY(180deg);
+        }
+        .card-front, .card-back {
+            backface-visibility: hidden;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        .card-front {
+            transform: rotateY(180deg);
+        }
+        .player-card {
+            transition: all 0.3s;
+        }
+        .player-card.selected {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        .player-card.eliminated {
+            opacity: 0.5;
+            background-color: #fef2f2;
+        }
+        .host-badge {
+            background-color: #f59e0b;
+            color: white;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen">
+    <!-- Login Screen -->
+    <div id="loginScreen" class="flex flex-col items-center justify-center min-h-screen p-4">
+        <div class="bg-gray-800 p-8 rounded-lg shadow-lg max-w-md w-full">
+            <h1 class="text-3xl font-bold text-center mb-6">Web Spy Game</h1>
+            <div class="mb-4">
+                <label class="block text-sm font-medium mb-2">Enter Your Nickname</label>
+                <input type="text" id="nicknameInput" class="w-full p-3 bg-gray-700 border border-gray-600 rounded-lg focus:outline-none focus:border-blue-500" placeholder="Your nickname" maxlength="20">
+            </div>
+            <div class="space-y-3">
+                <button id="createRoomBtn" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg font-medium transition">Create Room</button>
+                <div class="flex space-x-2">
+                    <input type="text" id="roomCodeInput" class="flex-1 p-3 bg-gray-700 border border-gray-600 rounded-lg focus:outline-none focus:border-blue-500" placeholder="Room code" maxlength="4">
+                    <button id="joinRoomBtn" class="bg-green-600 hover:bg-green-700 text-white px-4 py-3 rounded-lg font-medium transition">Join</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Waiting Room -->
+    <div id="waitingRoom" class="hidden flex-col items-center justify-center min-h-screen p-4">
+        <div class="bg-gray-800 p-8 rounded-lg shadow-lg max-w-md w-full">
+            <h2 class="text-2xl font-bold text-center mb-4">Room: <span id="roomCodeDisplay"></span></h2>
+            <div class="mb-6">
+                <h3 class="text-lg font-medium mb-3">Players (<span id="playerCount">0</span>/7)</h3>
+                <div id="playersList" class="space-y-2"></div>
+            </div>
+            <button id="startGameBtn" class="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-medium transition disabled:bg-gray-600 disabled:cursor-not-allowed">Start Game</button>
+            <button id="leaveRoomBtn" class="w-full bg-red-600 hover:bg-red-700 text-white py-3 rounded-lg font-medium transition mt-3">Leave Room</button>
+        </div>
+    </div>
+
+    <!-- Game Screen -->
+    <div id="gameScreen" class="hidden flex-col items-center justify-center min-h-screen p-4">
+        <div class="bg-gray-800 p-6 rounded-lg shadow-lg max-w-md w-full">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-xl font-bold">Round: <span id="currentRound">1</span></h2>
+                <span id="gameStatus" class="text-sm bg-blue-600 px-2 py-1 rounded">Playing</span>
+            </div>
+            
+            <!-- Card Display -->
+            <div class="mb-6">
+                <div id="gameCard" class="card relative w-48 h-64 mx-auto cursor-pointer">
+                    <div class="card-back bg-blue-600 rounded-lg shadow-lg flex items-center justify-center">
+                        <span class="text-2xl font-bold">?</span>
+                    </div>
+                    <div class="card-front bg-gray-700 rounded-lg shadow-lg flex flex-col items-center justify-center p-4">
+                        <div id="roleDisplay" class="text-lg font-bold mb-2"></div>
+                        <div id="wordDisplay" class="text-xl text-center"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Players List -->
+            <div class="mb-4">
+                <h3 class="text-lg font-medium mb-3">Players</h3>
+                <div id="gamePlayersList" class="space-y-2"></div>
+            </div>
+
+            <!-- Voting Section -->
+            <div id="votingSection" class="hidden">
+                <h3 class="text-lg font-medium mb-3">Vote for the Spy</h3>
+                <div id="votingPlayersList" class="space-y-2 mb-4"></div>
+                <button id="submitVoteBtn" class="w-full bg-red-600 hover:bg-red-700 text-white py-2 rounded-lg font-medium transition disabled:bg-gray-600">Submit Vote</button>
+            </div>
+
+            <!-- Voting Results -->
+            <div id="votingResults" class="hidden">
+                <h3 class="text-lg font-medium mb-3">Voting Results</h3>
+                <div id="voteCounts" class="mb-4"></div>
+                <button id="continueGameBtn" class="w-full bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg font-medium transition">Continue</button>
+            </div>
+
+            <!-- Game Controls -->
+            <div class="flex space-x-2">
+                <button id="startVoteBtn" class="flex-1 bg-yellow-600 hover:bg-yellow-700 text-white py-2 rounded-lg font-medium transition">Start Vote</button>
+                <button id="endGameBtn" class="flex-1 bg-red-600 hover:bg-red-700 text-white py-2 rounded-lg font-medium transition">End Game</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Firebase Configuration
+        const firebaseConfig = {
+            apiKey: "AIzaSyDVVVUN5OqatqjSrvLwU3tLJXLKbZMW1bA",
+            authDomain: "spy-game-01.firebaseapp.com",
+            databaseURL: "https://spy-game-01-default-rtdb.firebaseio.com",
+            projectId: "spy-game-01",
+            storageBucket: "spy-game-01.firebasestorage.app",
+            messagingSenderId: "316027229274",
+            appId: "1:316027229274:web:7e7a71258cc8b9c9a87463"
+        };
+
+        // Initialize Firebase
+        firebase.initializeApp(firebaseConfig);
+        const database = firebase.database();
+
+        class SpyGame {
+            constructor() {
+                this.currentUser = null;
+                this.currentRoom = null;
+                this.isHost = false;
+                this.gameState = 'lobby';
+                this.currentRound = 1;
+                this.votes = {};
+                this.hasVoted = false;
+                this.eliminatedPlayers = new Set();
+                this.roomRef = null;
+                this.playersRef = null;
+                
+                this.initializeEventListeners();
+            }
+
+            initializeEventListeners() {
+                // Login screen
+                document.getElementById('createRoomBtn').addEventListener('click', () => this.createRoom());
+                document.getElementById('joinRoomBtn').addEventListener('click', () => this.joinRoom());
+                
+                // Waiting room
+                document.getElementById('startGameBtn').addEventListener('click', () => this.startGame());
+                document.getElementById('leaveRoomBtn').addEventListener('click', () => this.leaveRoom());
+                
+                // Game screen
+                document.getElementById('gameCard').addEventListener('click', () => this.flipCard());
+                document.getElementById('startVoteBtn').addEventListener('click', () => this.startVoting());
+                document.getElementById('submitVoteBtn').addEventListener('click', () => this.submitVote());
+                document.getElementById('continueGameBtn').addEventListener('click', () => this.continueGame());
+                document.getElementById('endGameBtn').addEventListener('click', () => this.endGame());
+            }
+
+            // Room management
+            createRoom() {
+                const nickname = document.getElementById('nicknameInput').value.trim();
+                if (!nickname) {
+                    alert('Please enter a nickname');
+                    return;
+                }
+
+                this.currentUser = {
+                    id: this.generateId(),
+                    name: nickname,
+                    isHost: true
+                };
+                
+                this.currentRoom = Math.floor(1000 + Math.random() * 9000).toString();
+                this.isHost = true;
+                
+                this.joinRoom();
+            }
+
+            joinRoom() {
+                const nickname = document.getElementById('nicknameInput').value.trim();
+                const roomCode = document.getElementById('roomCodeInput').value.trim();
+                
+                if (!nickname) {
+                    alert('Please enter a nickname');
+                    return;
+                }
+                
+                if (!roomCode && !this.currentRoom) {
+                    alert('Please enter a room code');
+                    return;
+                }
+
+                if (!this.currentUser) {
+                    this.currentUser = {
+                        id: this.generateId(),
+                        name: nickname,
+                        isHost: false
+                    };
+                }
+                
+                if (!this.currentRoom) {
+                    this.currentRoom = roomCode;
+                }
+                
+                this.showWaitingRoom();
+                this.setupFirebaseListeners();
+            }
+
+            setupFirebaseListeners() {
+                this.roomRef = database.ref(`rooms/${this.currentRoom}`);
+                this.playersRef = database.ref(`rooms/${this.currentRoom}/players`);
+                
+                // Join room
+                this.playersRef.child(this.currentUser.id).set({
+                    name: this.currentUser.name,
+                    isHost: this.isHost,
+                    status: 'waiting'
+                });
+                
+                // Listen for room changes
+                this.roomRef.on('value', (snapshot) => {
+                    const roomData = snapshot.val();
+                    if (roomData) {
+                        this.updateRoomState(roomData);
+                    }
+                });
+                
+                // Initialize room if host
+                if (this.isHost) {
+                    this.roomRef.set({
+                        status: 'waiting',
+                        currentRound: 1,
+                        votes: {},
+                        eliminatedPlayers: []
+                    });
+                }
+            }
+
+            updateRoomState(roomData) {
+                if (roomData.status === 'playing' && this.gameState !== 'playing') {
+                    this.startGame();
+                } else if (roomData.status === 'voting' && this.gameState !== 'voting') {
+                    this.startVoting();
+                } else if (roomData.status === 'results' && this.gameState !== 'results') {
+                    this.showVotingResults(roomData.votes);
+                }
+                
+                this.updatePlayerList(roomData.players);
+            }
+
+            showWaitingRoom() {
+                document.getElementById('loginScreen').classList.add('hidden');
+                document.getElementById('waitingRoom').classList.remove('hidden');
+                document.getElementById('roomCodeDisplay').textContent = this.currentRoom;
+            }
+
+            updatePlayerList(players) {
+                if (!players) return;
+                
+                const playersList = document.getElementById('playersList');
+                playersList.innerHTML = '';
+                
+                Object.entries(players).forEach(([playerId, player]) => {
+                    const playerDiv = document.createElement('div');
+                    playerDiv.className = 'flex justify-between items-center p-2 bg-gray-700 rounded';
+                    playerDiv.innerHTML = `
+                        <span>${player.name}</span>
+                        ${player.isHost ? '<span class="host-badge">Host</span>' : ''}
+                    `;
+                    playersList.appendChild(playerDiv);
+                });
+
+                const playerCount = Object.keys(players).length;
+                document.getElementById('playerCount').textContent = playerCount;
+                
+                // Enable/disable start button based on player count
+                const startBtn = document.getElementById('startGameBtn');
+                startBtn.disabled = playerCount < 3 || playerCount > 7;
+                startBtn.style.display = this.isHost ? 'block' : 'none';
+            }
+
+            startGame() {
+                this.gameState = 'playing';
+                this.currentRound = 1;
+                this.eliminatedPlayers.clear();
+                
+                document.getElementById('waitingRoom').classList.add('hidden');
+                document.getElementById('gameScreen').classList.remove('hidden');
+                
+                if (this.isHost) {
+                    this.initializeGame();
+                }
+            }
+
+            initializeGame() {
+                // Get player count
+                this.playersRef.once('value').then((snapshot) => {
+                    const players = snapshot.val();
+                    const playerCount = Object.keys(players).length;
+                    
+                    // Assign roles based on player count
+                    const roles = this.assignRoles(playerCount);
+                    const playerIds = Object.keys(players);
+                    
+                    // Assign roles to players
+                    playerIds.forEach((playerId, index) => {
+                        const role = roles[index];
+                        this.playersRef.child(playerId).update({
+                            role: role.role,
+                            word: role.word,
+                            status: 'playing'
+                        });
+                    });
+                    
+                    // Update room state
+                    this.roomRef.update({
+                        status: 'playing',
+                        currentRound: 1,
+                        votes: {},
+                        eliminatedPlayers: []
+                    });
+                });
+            }
+
+            assignRoles(playerCount) {
+                const wordPairs = this.getWordPairs();
+                const randomPair = wordPairs[Math.floor(Math.random() * wordPairs.length)];
+                
+                const roles = [];
+                
+                // Updated 3-7 player logic with 7-player blank rule
+                if (playerCount === 3) {
+                    // 3 players: 1 spy, 2 civilians
+                    roles.push({ role: 'spy', word: randomPair.spy });
+                    for (let i = 0; i < 2; i++) {
+                        roles.push({ role: 'civilian', word: randomPair.civilian });
+                    }
+                } else if (playerCount >= 4 && playerCount <= 6) {
+                    // 4-6 players: 1 spy, rest civilians
+                    roles.push({ role: 'spy', word: randomPair.spy });
+                    for (let i = 1; i < playerCount; i++) {
+                        roles.push({ role: 'civilian', word: randomPair.civilian });
+                    }
+                } else if (playerCount === 7) {
+                    // 7 players: 1 spy, 1 blank, 5 civilians
+                    roles.push({ role: 'spy', word: randomPair.spy });
+                    roles.push({ role: 'blank', word: 'You are a blank! Pretend you know the word!' });
+                    for (let i = 0; i < 5; i++) {
+                        roles.push({ role: 'civilian', word: randomPair.civilian });
+                    }
+                }
+                
+                // Shuffle roles
+                return this.shuffleArray(roles);
+            }
+
+            getWordPairs() {
+                return [
+                    { civilian: 'Pizza', spy: 'Burger' },
+                    { civilian: 'Coffee', spy: 'Tea' },
+                    { civilian: 'Summer', spy: 'Winter' },
+                    { civilian: 'Beach', spy: 'Mountain' },
+                    { civilian: 'Cat', spy: 'Dog' },
+                    { civilian: 'Book', spy: 'Movie' },
+                    { civilian: 'Car', spy: 'Bicycle' },
+                    { civilian: 'Phone', spy: 'Computer' },
+                    { civilian: 'Music', spy: 'Art' },
+                    { civilian: 'Sun', spy: 'Moon' },
+                    { civilian: 'Rain', spy: 'Snow' },
+                    { civilian: 'City', spy: 'Country' },
+                    { civilian: 'River', spy: 'Lake' },
+                    { civilian: 'Forest', spy: 'Desert' },
+                    { civilian: 'Gold', spy: 'Silver' }
+                ];
+            }
+
+            updateGameDisplay() {
+                // Get current user's role from Firebase
+                this.playersRef.child(this.currentUser.id).once('value').then((snapshot) => {
+                    const player = snapshot.val();
+                    if (player) {
+                        this.currentUser.role = player.role;
+                        this.currentUser.word = player.word;
+                        
+                        document.getElementById('currentRound').textContent = this.currentRound;
+                        document.getElementById('roleDisplay').textContent = `Role: ${player.role}`;
+                        document.getElementById('wordDisplay').textContent = player.word;
+                        
+                        // Reset card to back
+                        document.getElementById('gameCard').classList.remove('flipped');
+                    }
+                });
+            }
+
+            updateGamePlayersList() {
+                this.playersRef.once('value').then((snapshot) => {
+                    const players = snapshot.val();
+                    if (!players) return;
+                    
+                    const playersList = document.getElementById('gamePlayersList');
+                    playersList.innerHTML = '';
+                    
+                    Object.entries(players).forEach(([playerId, player]) => {
+                        const isEliminated = this.eliminatedPlayers.has(playerId);
+                        const playerDiv = document.createElement('div');
+                        playerDiv.className = `player-card flex justify-between items-center p-2 bg-gray-700 rounded ${isEliminated ? 'eliminated' : ''}`;
+                        playerDiv.innerHTML = `
+                            <span>${player.name}</span>
+                            <span class="text-sm ${isEliminated ? 'text-red-400' : 'text-green-400'}">
+                                ${isEliminated ? 'Eliminated' : 'Active'}
+                            </span>
+                        `;
+                        playersList.appendChild(playerDiv);
+                    });
+                });
+            }
+
+            flipCard() {
+                document.getElementById('gameCard').classList.toggle('flipped');
+            }
+
+            // Voting system
+            startVoting() {
+                if (!this.isHost) return;
+                
+                this.gameState = 'voting';
+                this.votes = {};
+                this.hasVoted = false;
+                
+                this.roomRef.update({
+                    status: 'voting',
+                    votes: {}
+                });
+                
+                document.getElementById('votingSection').classList.remove('hidden');
+                document.getElementById('startVoteBtn').disabled = true;
+                
+                this.updateVotingPlayersList();
+            }
+
+            updateVotingPlayersList() {
+                this.playersRef.once('value').then((snapshot) => {
+                    const players = snapshot.val();
+                    if (!players) return;
+                    
+                    const activePlayers = Object.entries(players)
+                        .filter(([playerId, player]) => 
+                            !this.eliminatedPlayers.has(playerId) && 
+                            playerId !== this.currentUser.id
+                        );
+
+                    const votingList = document.getElementById('votingPlayersList');
+                    votingList.innerHTML = '';
+                    
+                    activePlayers.forEach(([playerId, player]) => {
+                        const playerDiv = document.createElement('div');
+                        playerDiv.className = 'player-card flex justify-between items-center p-2 bg-gray-700 rounded cursor-pointer';
+                        playerDiv.innerHTML = `
+                            <span>${player.name}</span>
+                            <input type="radio" name="vote" value="${playerId}" class="vote-radio hidden">
+                        `;
+                        
+                        playerDiv.addEventListener('click', () => this.selectVote(playerDiv, playerId));
+                        votingList.appendChild(playerDiv);
+                    });
+                    
+                    document.getElementById('submitVoteBtn').disabled = true;
+                });
+            }
+
+            selectVote(playerDiv, playerId) {
+                // Deselect all
+                document.querySelectorAll('.player-card').forEach(card => {
+                    card.classList.remove('selected');
+                });
+                document.querySelectorAll('.vote-radio').forEach(radio => {
+                    radio.checked = false;
+                });
+                
+                // Select current
+                playerDiv.classList.add('selected');
+                const radio = playerDiv.querySelector('.vote-radio');
+                radio.checked = true;
+                
+                document.getElementById('submitVoteBtn').disabled = false;
+                this.selectedVote = playerId;
+            }
+
+            submitVote() {
+                if (!this.selectedVote || this.hasVoted) return;
+                
+                this.votes[this.currentUser.id] = this.selectedVote;
+                this.hasVoted = true;
+                
+                // Update vote in Firebase
+                this.roomRef.child('votes').update({
+                    [this.currentUser.id]: this.selectedVote
+                });
+                
+                // Mark player as voted
+                this.playersRef.child(this.currentUser.id).update({
+                    hasVoted: true
+                });
+                
+                document.getElementById('submitVoteBtn').disabled = true;
+            }
+
+            showVotingResults(votes) {
+                if (!votes) return;
+                
+                const voteCounts = this.countVotes(votes);
+                const eliminatedPlayer = this.determineEliminatedPlayer(voteCounts);
+                
+                document.getElementById('votingSection').classList.add('hidden');
+                document.getElementById('votingResults').classList.remove('hidden');
+                
+                this.displayVoteCounts(voteCounts);
+                
+                // Eliminate player and reveal role
+                if (eliminatedPlayer) {
+                    this.eliminatePlayer(eliminatedPlayer);
+                }
+            }
+
+            countVotes(votes) {
+                const voteCounts = {};
+                
+                Object.values(votes).forEach(votedPlayerId => {
+                    voteCounts[votedPlayerId] = (voteCounts[votedPlayerId] || 0) + 1;
+                });
+                
+                return voteCounts;
+            }
+
+            determineEliminatedPlayer(voteCounts) {
+                let maxVotes = 0;
+                let eliminatedPlayer = null;
+                let tie = false;
+                
+                Object.entries(voteCounts).forEach(([playerId, votes]) => {
+                    if (votes > maxVotes) {
+                        maxVotes = votes;
+                        eliminatedPlayer = playerId;
+                        tie = false;
+                    } else if (votes === maxVotes) {
+                        // Tie - no elimination this round
+                        tie = true;
+                    }
+                });
+                
+                return tie ? null : eliminatedPlayer;
+            }
+
+            displayVoteCounts(voteCounts) {
+                const voteCountsDiv = document.getElementById('voteCounts');
+                voteCountsDiv.innerHTML = '';
+                
+                Object.entries(voteCounts).forEach(([playerId, votes]) => {
+                    this.playersRef.child(playerId).once('value').then((snapshot) => {
+                        const player = snapshot.val();
+                        if (player) {
+                            const voteDiv = document.createElement('div');
+                            voteDiv.className = 'flex justify-between items-center p-2 bg-gray-700 rounded mb-2';
+                            voteDiv.innerHTML = `
+                                <span>${player.name}</span>
+                                <span class="text-yellow-400">${votes} votes</span>
+                            `;
+                            voteCountsDiv.appendChild(voteDiv);
+                        }
+                    });
+                });
+            }
+
+            eliminatePlayer(playerId) {
+                this.eliminatedPlayers.add(playerId);
+                
+                // Reveal eliminated player's role
+                this.playersRef.child(playerId).once('value').then((snapshot) => {
+                    const player = snapshot.val();
+                    if (player) {
+                        setTimeout(() => {
+                            alert(`Player ${player.name} has been eliminated! They were a ${player.role}.`);
+                            
+                            // Update eliminated players list
+                            this.roomRef.child('eliminatedPlayers').set(Array.from(this.eliminatedPlayers));
+                            
+                            // Check game end conditions
+                            this.checkGameEnd();
+                        }, 1000);
+                    }
+                });
+            }
+
+            checkGameEnd() {
+                this.playersRef.once('value').then((snapshot) => {
+                    const players = snapshot.val();
+                    if (!players) return;
+                    
+                    const activePlayers = Object.keys(players).filter(id => !this.eliminatedPlayers.has(id));
+                    const activeRoles = activePlayers.map(id => players[id].role);
+                    
+                    const spyStillActive = activeRoles.includes('spy');
+                    const blankStillActive = activeRoles.includes('blank');
+                    
+                    if (activePlayers.length <= 2 || (!spyStillActive && !blankStillActive)) {
+                        // Game over
+                        setTimeout(() => {
+                            if (spyStillActive || blankStillActive) {
+                                alert('Game Over! The spies win!');
+                            } else {
+                                alert('Game Over! The civilians win!');
+                            }
+                            this.endGame();
+                        }, 2000);
+                    }
+                });
+            }
+
+            continueGame() {
+                this.currentRound++;
+                this.gameState = 'playing';
+                
+                if (this.isHost) {
+                    this.roomRef.update({
+                        status: 'playing',
+                        currentRound: this.currentRound,
+                        votes: {}
+                    });
+                }
+                
+                document.getElementById('votingResults').classList.add('hidden');
+                document.getElementById('startVoteBtn').disabled = false;
+                
+                this.updateGameDisplay();
+                this.updateGamePlayersList();
+            }
+
+            endGame() {
+                this.gameState = 'lobby';
+                
+                if (this.isHost) {
+                    this.roomRef.update({
+                        status: 'waiting',
+                        currentRound: 1,
+                        votes: {},
+                        eliminatedPlayers: []
+                    });
+                }
+                
+                document.getElementById('gameScreen').classList.add('hidden');
+                document.getElementById('waitingRoom').classList.remove('hidden');
+            }
+
+            leaveRoom() {
+                if (this.playersRef && this.currentUser) {
+                    this.playersRef.child(this.currentUser.id).remove();
+                }
+                
+                this.currentUser = null;
+                this.currentRoom = null;
+                this.isHost = false;
+                this.roomRef = null;
+                this.playersRef = null;
+                
+                document.getElementById('waitingRoom').classList.add('hidden');
+                document.getElementById('loginScreen').classList.remove('hidden');
+            }
+
+            // Utility methods
+            generateId() {
+                return Math.random().toString(36).substr(2, 9);
+            }
+
+            shuffleArray(array) {
+                for (let i = array.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [array[i], array[j]] = [array[j], array[i]];
+                }
+                return array;
+            }
+        }
+
+        // Initialize game when page loads
+        document.addEventListener('DOMContentLoaded', () => {
+            new SpyGame();
+        });
+    </script>
+</body>
+</html>
